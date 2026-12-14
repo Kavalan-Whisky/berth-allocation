@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>碼頭泊位分配 Berth Allocation</title>
+<style>
+:root{--bg:#0a141f;--card:#122130;--card2:#0e1a28;--ink:#e9f3fa;--mut:#9db6c9;--acc:#22d3ee;--acc2:#fbbf24;--bad:#f87171;--ok:#34d399;--line:#21404f}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:linear-gradient(180deg,#07101a,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,38px)}h1 .en{color:var(--acc);font-size:.55em;display:block;letter-spacing:.18em;text-transform:uppercase}
+.sub{color:var(--mut);max-width:790px}main{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}h2{margin:0 0 10px;font-size:18px}h3{margin:14px 0 6px;font-size:15px;color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px 14px}
+label{font-size:13px;color:var(--mut);display:grid;gap:4px}label b{color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--acc)}input[type=number]{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:15px;width:100%}
+.val{color:var(--acc);font-variant-numeric:tabular-nums}
+button{background:var(--acc);color:#04222b;border:0;border-radius:10px;padding:11px 18px;font-size:15px;font-weight:700;cursor:pointer}
+button.ghost{background:transparent;color:var(--acc2);border:1px solid var(--acc2)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.stat .u{font-size:12px;color:var(--mut)}
+canvas{width:100%;height:auto;display:block;background:#0a1826;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut)}
+.scroll{overflow-x:auto}.note{color:var(--mut);font-size:13.5px}code{background:#0a1826;padding:1px 5px;border-radius:5px;color:#a5f3fc}
+footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:12.5px}
+@media(max-width:560px){.stat .v{font-size:20px}th,td{padding:5px}}
+</style>
+</head>
+<body>
+<header>
+<h1>⚓ 碼頭泊位分配<span class="en">Berth Allocation &amp; Quay Cranes</span></h1>
+<p class="sub">離散泊位分配＋岸邊橋式起重機（quay crane）指派：每艘船選泊位、靠泊時刻與起重機台數，總起重機台數隨時間受限，多台起重機同船作業有邊際遞減（干擾指數 α&lt;1），相鄰泊位同時作業再加干擾懲罰。用串行排程產生方案（SSGS）解碼優先順序與起重機配置，局部搜尋最小化加權周轉時間。</p>
+</header>
+<main>
+<section class="card">
+<h2>港區與船期參數</h2>
+<div class="grid">
+<label><b>船舶數</b><span class="val" id="v-nShips"></span><input type="range" id="nShips" min="4" max="22" step="1" value="12"></label>
+<label><b>泊位數</b><span class="val" id="v-berths"></span><input type="range" id="berths" min="2" max="8" step="1" value="4"></label>
+<label><b>起重機總台數</b><span class="val" id="v-cranes"></span><input type="range" id="cranes" min="2" max="16" step="1" value="8"></label>
+<label><b>單機速率（moves/h）</b><span class="val" id="v-rate"></span><input type="range" id="rate" min="15" max="45" step="1" value="28"></label>
+<label><b>干擾指數 α</b><span class="val" id="v-alpha"></span><input type="range" id="alpha" min="0.6" max="1" step="0.05" value="0.85"></label>
+<label><b>相鄰泊位干擾 β</b><span class="val" id="v-beta"></span><input type="range" id="beta" min="0" max="0.3" step="0.02" value="0.08"></label>
+<label><b>隨機種子</b><input type="number" id="seed" value="7" min="1" max="99999"></label>
+</div>
+<div class="btns">
+<button id="btnOpt">▶ 局部搜尋最佳化</button>
+<button id="btnNew" class="ghost">🎲 換一批船（種子 +1）</button>
+</div>
+<p class="note">作業時間 <code>setup + moves / (rate · c<sup>α</sup>)</code>，c 為指派起重機台數；α 越小，多機干擾越嚴重。目標 <code>Σ w·(離港−抵港) + 2·Σ w·遲交 + 0.2·makespan</code>（小時），w 為船型優先權重。</p>
+</section>
+
+<section class="card">
+<h2>泊位甘特圖（最佳化結果）</h2>
+<canvas id="gantt" width="1000" height="440" aria-label="泊位分配甘特圖"></canvas>
+<p class="note">每列一個泊位，色塊為靠泊作業（標示船名與起重機台數），淡色為抵港後錨地等待；紅色刻度為期望離港時間。</p>
+<h3>起重機使用量</h3>
+<canvas id="craneChart" width="1000" height="170" aria-label="起重機使用量圖"></canvas>
+</section>
+
+<section class="card">
+<h2>結果比較</h2>
+<div class="stats">
+<div class="stat"><div class="k">最佳化目標值</div><div class="v" id="r-obj">–</div><div class="u">加權小時</div></div>
+<div class="stat"><div class="k">FCFS 目標值</div><div class="v" id="r-objFcfs">–</div><div class="u">加權小時</div></div>
+<div class="stat"><div class="k">改善幅度</div><div class="v" id="r-improve">–</div><div class="u">%</div></div>
+<div class="stat"><div class="k">平均周轉時間</div><div class="v" id="r-turn">–</div><div class="u">小時／船</div></div>
+<div class="stat"><div class="k">平均錨地等待</div><div class="v" id="r-wait">–</div><div class="u">小時／船</div></div>
+<div class="stat"><div class="k">完工時間</div><div class="v" id="r-makespan">–</div><div class="u">小時</div></div>
+<div class="stat"><div class="k">起重機尖峰使用</div><div class="v" id="r-peak">–</div><div class="u">台</div></div>
+<div class="stat"><div class="k">起重機平均利用率</div><div class="v" id="r-util">–</div><div class="u">%</div></div>
+</div>
+</section>
+
+<section class="card">
+<h2>船舶明細</h2>
+<div class="scroll"><table id="tbl"><thead><tr><th>船舶</th><th>船長 m</th><th>Moves</th><th>抵港 h</th><th>期望離港 h</th><th>泊位</th><th>起重機</th><th>靠泊 h</th><th>離港 h</th><th>周轉 h</th></tr></thead><tbody></tbody></table></div>
+<h3>演算法</h3>
+<p class="note">SSGS 解碼：依優先順序逐船，在每個船長容得下的泊位上，於候選時刻（抵港、泊位空出、起重機釋放）中找最早可行靠泊——泊位區間不重疊且任一時刻起重機總量不超限；相鄰泊位重疊作業使作業時間乘上 (1+β·重疊比例)。局部搜尋鄰域包含順序交換／搬移與起重機 ±1，模擬退火接受、保留最佳；FCFS 為起始解，保證不劣於基準。</p>
+</section>
+</main>
+<footer>免責聲明：本頁為非營利教育用途之教學模型，船舶、泊位與起重機參數為示意資料，排程結果不代表任何實際港口作業，亦不可作為航運或港務決策依據。</footer>
+
+<script>
+"use strict";
+/* ---------- Discrete berth allocation + quay-crane assignment ---------- */
+function mulberry32(seed){var a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var NAMES=["長榮海運","陽明海運","萬海航運","地中海航運","馬士基","達飛海運","赫伯羅特","中遠海運","海洋網聯","以星航運","現代商船","太平船務","德翔海運","正利航業","東方海外","川崎汽船","商船三井","日本郵船","高麗海運","興亞海運","長錦商船","台塑海運"];
+function generateInstance(o){
+  var rnd=mulberry32(o.seed),ships=[],berthLen=[];
+  for(var b=0;b<o.berths;b++)berthLen.push(260+Math.round(rnd()*140)); /* 260-400 m */
+  var maxLen=Math.max.apply(null,berthLen);
+  for(var i=0;i<o.nShips;i++){
+    var cls=rnd(),loa,moves,w;
+    if(cls<0.3){loa=180+Math.round(rnd()*60);moves=400+Math.round(rnd()*600);w=1;}
+    else if(cls<0.75){loa=260+Math.round(rnd()*70);moves=900+Math.round(rnd()*1100);w=1.5;}
+    else{loa=340+Math.round(rnd()*55);moves=1800+Math.round(rnd()*1600);w=2.5;}
+    loa=Math.min(loa,maxLen);
+    var eta=Math.round(rnd()*72*2)/2;
+    ships.push({id:"V"+(i+1),name:NAMES[i%NAMES.length],loa:loa,moves:moves,eta:eta,
+      due:eta+18+Math.round(rnd()*30),weight:w,maxCranes:loa>320?5:loa>250?4:3,
+      prefBerth:Math.floor(rnd()*o.berths)});
+  }
+  return {ships:ships,berthLen:berthLen,berths:o.berths,cranes:o.cranes,rate:o.rate,alpha:o.alpha,beta:o.beta};
+}
+function handlingTime(inst,ship,c){
+  return 1.5+ship.moves/(inst.rate*Math.pow(Math.max(1,c),inst.alpha)); /* setup 1.5 h */
+}
+function craneProfileOk(scheduled,start,finish,c,total){
+  var pts=[start,finish];
+  scheduled.forEach(function(s){if(s.start>start&&s.start<finish)pts.push(s.start);
+    if(s.finish>start&&s.finish<finish)pts.push(s.finish);});
+  pts.sort(function(a,b){return a-b;});
+  for(var k=0;k<pts.length-1;k++){
+    var mid=(pts[k]+pts[k+1])/2,use=c;
+    scheduled.forEach(function(s){if(mid>=s.start&&mid<s.finish)use+=s.cranes;});
+    if(use>total)return false;
+  }
+  return true;
+}
+function decode(inst,order,cranesOf){
+  var scheduled=[],byShip=new Array(inst.ships.length);
+  order.forEach(function(idx){
+    var ship=inst.ships[idx];
+    var c=Math.max(1,Math.min(ship.maxCranes,inst.cranes,cranesOf[idx]));
+    var baseDur=handlingTime(inst,ship,c);
+    var candSet={};candSet[ship.eta]=1;
+    scheduled.forEach(function(s){if(s.finish>ship.eta)candSet[s.finish]=1;});
+    var cands=Object.keys(candSet).map(Number).sort(function(a,b){return a-b;});
+    var best=null;
+    for(var b=0;b<inst.berths;b++){
+      if(ship.loa>inst.berthLen[b])continue;
+      for(var ci=0;ci<cands.length;ci++){
+        var start=cands[ci];
+        /* adjacent-berth interference: overlap fraction with neighbours already scheduled */
+        var dur=baseDur,finish=start+dur;
+        for(var iter=0;iter<3;iter++){
+          var overlap=0;
+          scheduled.forEach(function(s){
+            if(Math.abs(s.berth-b)===1){
+              var ov=Math.min(finish,s.finish)-Math.max(start,s.start);
+              if(ov>0)overlap+=ov;
+            }});
+          var frac=Math.min(1,overlap/Math.max(0.001,dur));
+          var nd=baseDur*(1+inst.beta*frac);
+          if(Math.abs(nd-dur)<1e-9){dur=nd;finish=start+dur;break;}
+          dur=nd;finish=start+dur;
+        }
+        var berthFree=true;
+        scheduled.forEach(function(s){if(s.berth===b&&start<s.finish-1e-9&&s.start<finish-1e-9)berthFree=false;});
+        if(!berthFree)continue;
+        if(!craneProfileOk(scheduled,start,finish,c,inst.cranes))continue;
+        var score=finish+0.01*Math.abs(b-ship.prefBerth);
+        if(!best||score<best.score)best={berth:b,start:start,finish:finish,duration:dur,cranes:c,score:score};
+        break; /* earliest feasible start on this berth */
+      }
+    }
+    if(!best){ /* fallback: after everything, on first fitting berth */
+      var t0=ship.eta;scheduled.forEach(function(s){t0=Math.max(t0,s.finish);});
+      var bb=0;while(bb<inst.berths-1&&ship.loa>inst.berthLen[bb])bb++;
+      best={berth:bb,start:t0,finish:t0+baseDur,duration:baseDur,cranes:c,score:t0+baseDur};
+    }
+    var rec={ship:idx,id:ship.id,berth:best.berth,start:best.start,finish:best.finish,
+      duration:best.duration,cranes:best.cranes,wait:best.start-ship.eta,
+      turnaround:best.finish-ship.eta,tardy:Math.max(0,best.finish-ship.due)};
+    scheduled.push(rec);byShip[idx]=rec;
+  });
+  var makespan=0,peak=0;
+  scheduled.forEach(function(s){makespan=Math.max(makespan,s.finish);});
+  var pts=[];scheduled.forEach(function(s){pts.push(s.start,s.finish);});
+  pts.forEach(function(t){var use=0;scheduled.forEach(function(s){if(t>=s.start&&t<s.finish)use+=s.cranes;});
+    if(use>peak)peak=use;});
+  var obj=0,turn=0,wait=0,craneHours=0;
+  byShip.forEach(function(s,i){var sh=inst.ships[i];
+    obj+=sh.weight*s.turnaround+2*sh.weight*s.tardy;turn+=s.turnaround;wait+=s.wait;
+    craneHours+=s.cranes*s.duration;});
+  obj+=0.2*makespan;
+  var n=Math.max(1,inst.ships.length);
+  return {schedule:byShip,objective:obj,makespan:makespan,avgTurnaround:turn/n,avgWait:wait/n,
+    peakCranes:peak,craneUtil:makespan?craneHours/(inst.cranes*makespan)*100:0};
+}
+function fcfsPlan(inst){
+  var order=inst.ships.map(function(_,i){return i;})
+    .sort(function(a,b){return inst.ships[a].eta-inst.ships[b].eta||a-b;});
+  var cranes=inst.ships.map(function(s){
+    return Math.max(1,Math.min(s.maxCranes,Math.round(s.moves/900)+1));});
+  return {order:order,cranes:cranes};
+}
+function optimize(inst,iters,seed){
+  var rnd=mulberry32(seed||999);
+  var start=fcfsPlan(inst);
+  var cur={order:start.order.slice(),cranes:start.cranes.slice()};
+  var curRes=decode(inst,cur.order,cur.cranes);
+  var best={order:cur.order.slice(),cranes:cur.cranes.slice()},bestRes=curRes;
+  var N=iters||3000;
+  for(var it=0;it<N;it++){
+    var cand={order:cur.order.slice(),cranes:cur.cranes.slice()};
+    var r=rnd();
+    if(r<0.45&&cand.order.length>=2){ /* swap */
+      var a=Math.floor(rnd()*cand.order.length),b=Math.floor(rnd()*cand.order.length);
+      var tmp=cand.order[a];cand.order[a]=cand.order[b];cand.order[b]=tmp;
+    }else if(r<0.8&&cand.order.length>=2){ /* relocate */
+      var a2=Math.floor(rnd()*cand.order.length),b2=Math.floor(rnd()*cand.order.length);
+      var x=cand.order.splice(a2,1)[0];cand.order.splice(b2,0,x);
+    }else{ /* crane +/- 1 */
+      var i=Math.floor(rnd()*cand.cranes.length);
+      cand.cranes[i]+=rnd()<0.5?1:-1;
+      cand.cranes[i]=Math.max(1,Math.min(inst.ships[i].maxCranes,cand.cranes[i]));
+    }
+    var res=decode(inst,cand.order,cand.cranes);
+    var T=8*(1-it/N)+0.05,delta=res.objective-curRes.objective;
+    if(delta<=0||rnd()<Math.exp(-delta/T)){cur=cand;curRes=res;}
+    if(res.objective<bestRes.objective){best=cand;bestRes=res;}
+  }
+  return {order:best.order,cranes:best.cranes,result:bestRes,
+    fcfs:decode(inst,start.order,start.cranes),iters:N};
+}
+function validate(inst,res){
+  var errs=[],sched=res.schedule;
+  sched.forEach(function(s,i){var sh=inst.ships[i];
+    if(s.start<sh.eta-1e-9)errs.push("early "+s.id);
+    if(sh.loa>inst.berthLen[s.berth])errs.push("loa "+s.id);
+    if(s.cranes<1||s.cranes>sh.maxCranes)errs.push("cranes "+s.id);
+    if(Math.abs(s.finish-s.start-s.duration)>1e-9)errs.push("duration "+s.id);
+    if(s.duration<handlingTime(inst,sh,s.cranes)-1e-9)errs.push("too fast "+s.id);
+  });
+  for(var a=0;a<sched.length;a++)for(var b=a+1;b<sched.length;b++){
+    var x=sched[a],y=sched[b];
+    if(x.berth===y.berth&&x.start<y.finish-1e-9&&y.start<x.finish-1e-9)errs.push("berth overlap "+x.id+"/"+y.id);
+  }
+  var pts=[];sched.forEach(function(s){pts.push(s.start);});
+  pts.forEach(function(t){var use=0;sched.forEach(function(s){if(t>=s.start&&t<s.finish)use+=s.cranes;});
+    if(use>inst.cranes)errs.push("crane cap at "+t);});
+  return errs;
+}
+
+/* ---------- UI ---------- */
+var FIELDS=["nShips","berths","cranes","rate","alpha","beta"];
+var COLORS=["#22d3ee","#fbbf24","#34d399","#f472b6","#a78bfa","#fb923c","#38bdf8","#facc15"];
+function readOpts(){var o={seed:parseInt(document.getElementById("seed").value,10)||7};
+  FIELDS.forEach(function(f){o[f]=parseFloat(document.getElementById(f).value);});return o;}
+function fmt(x,d){return x.toFixed(d===undefined?1:d);}
+function ctxOf(id){var cv=document.getElementById(id);try{return cv&&cv.getContext?cv.getContext("2d"):null;}catch(e){return null;}}
+function drawGantt(inst,res){
+  var cv=document.getElementById("gantt"),ctx=ctxOf("gantt");if(!ctx)return;
+  var padL=92,padR=16,padT=16,padB=30,rowH=40;
+  cv.height=padT+padB+inst.berths*rowH+8;
+  var W=cv.width,H=cv.height,tMax=Math.max(res.makespan,24)*1.03;
+  var X=function(t){return padL+(W-padL-padR)*t/tMax;};
+  ctx.clearRect(0,0,W,H);ctx.font="12px system-ui";ctx.strokeStyle="#21404f";ctx.fillStyle="#9db6c9";
+  var step=tMax>96?24:12;
+  for(var t=0;t<=tMax;t+=step){ctx.beginPath();ctx.moveTo(X(t),padT);ctx.lineTo(X(t),H-padB);ctx.stroke();ctx.fillText(t+"h",X(t)-10,H-10);}
+  for(var b=0;b<inst.berths;b++){
+    ctx.fillStyle="#9db6c9";ctx.fillText("泊位 "+(b+1)+" ("+inst.berthLen[b]+"m)",6,padT+b*rowH+24);
+    ctx.fillStyle="rgba(34,211,238,.05)";ctx.fillRect(padL,padT+b*rowH+4,W-padL-padR,rowH-8);
+  }
+  res.schedule.forEach(function(s,i){
+    var y=padT+s.berth*rowH+8,h=rowH-16,sh=inst.ships[i];
+    if(s.wait>0.01){ctx.fillStyle="rgba(157,182,201,.28)";ctx.fillRect(X(sh.eta),y+h/2-3,Math.max(1,X(s.start)-X(sh.eta)),6);}
+    ctx.fillStyle=COLORS[i%COLORS.length];ctx.beginPath();
+    if(ctx.roundRect)ctx.roundRect(X(s.start),y,Math.max(4,X(s.finish)-X(s.start)),h,5);
+    else ctx.rect(X(s.start),y,Math.max(4,X(s.finish)-X(s.start)),h);
+    ctx.fill();ctx.fillStyle="#06222b";ctx.font="bold 11px system-ui";
+    ctx.fillText(s.id+" ·"+s.cranes+"機",X(s.start)+5,y+h/2+4);ctx.font="12px system-ui";
+    ctx.strokeStyle="#f87171";ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(X(sh.due),y-2);ctx.lineTo(X(sh.due),y+h+2);ctx.stroke();ctx.lineWidth=1;
+  });
+}
+function drawCranes(inst,res){
+  var cv=document.getElementById("craneChart"),ctx=ctxOf("craneChart");if(!ctx)return;
+  var padL=40,padR=16,padT=12,padB=26,W=cv.width,H=cv.height;
+  var tMax=Math.max(res.makespan,24)*1.03;
+  var X=function(t){return padL+(W-padL-padR)*t/tMax;};
+  var Y=function(v){return padT+(H-padT-padB)*(1-v/Math.max(1,inst.cranes));};
+  ctx.clearRect(0,0,W,H);ctx.font="12px system-ui";ctx.strokeStyle="#21404f";ctx.fillStyle="#9db6c9";
+  ctx.beginPath();ctx.moveTo(padL,Y(inst.cranes));ctx.lineTo(W-padR,Y(inst.cranes));ctx.stroke();
+  ctx.fillText(inst.cranes+"台上限",4,Y(inst.cranes)+4);ctx.fillText("0",16,Y(0)+4);
+  var pts=[0];res.schedule.forEach(function(s){pts.push(s.start,s.finish);});
+  pts=Array.from(new Set(pts)).sort(function(a,b){return a-b;});
+  ctx.fillStyle="rgba(34,211,238,.35)";ctx.strokeStyle="#22d3ee";ctx.beginPath();ctx.moveTo(X(0),Y(0));
+  pts.forEach(function(t){
+    var use=0;res.schedule.forEach(function(s){if(t>=s.start&&t<s.finish)use+=s.cranes;});
+    ctx.lineTo(X(t),Y(use));
+    var next=pts[pts.indexOf(t)+1];if(next!==undefined)ctx.lineTo(X(next),Y(use));
+  });
+  ctx.lineTo(X(tMax),Y(0));ctx.closePath();ctx.fill();ctx.stroke();
+}
+function run(){
+  var o=readOpts();
+  FIELDS.forEach(function(f){document.getElementById("v-"+f).textContent=o[f];});
+  var inst=generateInstance(o);
+  var opt=optimize(inst,3000,o.seed*13+3);
+  var res=opt.result,fcfs=opt.fcfs;
+  document.getElementById("r-obj").textContent=fmt(res.objective,0);
+  document.getElementById("r-objFcfs").textContent=fmt(fcfs.objective,0);
+  document.getElementById("r-improve").textContent=fcfs.objective?fmt((fcfs.objective-res.objective)/fcfs.objective*100):"0";
+  document.getElementById("r-turn").textContent=fmt(res.avgTurnaround);
+  document.getElementById("r-wait").textContent=fmt(res.avgWait);
+  document.getElementById("r-makespan").textContent=fmt(res.makespan);
+  document.getElementById("r-peak").textContent=res.peakCranes;
+  document.getElementById("r-util").textContent=fmt(res.craneUtil,0);
+  var tb=document.querySelector("#tbl tbody");tb.innerHTML="";
+  res.schedule.forEach(function(s,i){var sh=inst.ships[i],tr=document.createElement("tr");
+    tr.innerHTML="<td>🚢 "+s.id+" "+sh.name+"</td><td>"+sh.loa+"</td><td>"+sh.moves+"</td><td>"+fmt(sh.eta)+"</td><td>"+sh.due+"</td><td>"+(s.berth+1)+"</td><td>"+s.cranes+"</td><td>"+fmt(s.start)+"</td><td>"+fmt(s.finish)+"</td><td>"+fmt(s.turnaround)+"</td>";
+    tb.appendChild(tr);});
+  drawGantt(inst,res);drawCranes(inst,res);
+  window.__app.last={opts:o,inst:inst,opt:opt};
+  return opt;
+}
+FIELDS.forEach(function(f){document.getElementById(f).addEventListener("input",run);});
+document.getElementById("seed").addEventListener("change",run);
+document.getElementById("btnOpt").addEventListener("click",run);
+document.getElementById("btnNew").addEventListener("click",function(){
+  var s=document.getElementById("seed");s.value=(parseInt(s.value,10)||7)+1;run();});
+window.__app={generateInstance:generateInstance,decode:decode,optimize:optimize,fcfsPlan:fcfsPlan,
+  handlingTime:handlingTime,craneProfileOk:craneProfileOk,validate:validate,mulberry32:mulberry32,
+  readOpts:readOpts,run:run,last:null};
+run();
+</script>
+</body>
+</html>
